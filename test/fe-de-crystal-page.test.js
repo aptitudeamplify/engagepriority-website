@@ -28,6 +28,7 @@ test("music platform buttons use every supplied album destination", () => {
 
 test("video links and channel call to action are complete and safely external", () => {
   for (const destination of [
+    "https://youtu.be/YCOuFgHpoDM",
     "https://youtu.be/6AsxpjJh5AQ",
     "https://youtu.be/IA2YYAb5I3I",
     "https://youtu.be/Fc_3bleRyHs",
@@ -35,8 +36,12 @@ test("video links and channel call to action are complete and safely external", 
   ]) assert.match(html, new RegExp(destination.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(html, />Ver nuestros videos</);
   const externalLinks = [...html.matchAll(/<a\s[^>]*target="_blank"[^>]*>/g)];
-  assert.equal(externalLinks.length, 9);
+  assert.equal(externalLinks.length, 10);
   for (const [tag] of externalLinks) assert.match(tag, /rel="noopener noreferrer"/);
+});
+
+test("the acoustic video card shows the title and links to the correct upload", () => {
+  assert.match(html, /<a class="video-card" href="https:\/\/youtu\.be\/YCOuFgHpoDM"[^>]*>\s*<span class="play"[^>]*><\/span>\s*<span><span class="video-label">Video oficial<\/span><span class="video-title">Fuego en tu nombre - Versión Acústica<\/span>/);
 });
 
 test("page includes mobile and reduced-motion presentation rules", () => {
