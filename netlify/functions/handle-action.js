@@ -111,27 +111,94 @@ async function getSheetsClient() {
 }
 
 async function lookupActionLinkMapRow(sheets, shortCode) {
-  const res = await sheets.spreadsheets.values.get({
+  const exactCode = String(shortCode || "").trim();
+  if (!exactCode) return null;
+
+  // One response covers every row in the gateway schema, without a fixed
+  // row cap or a sequence of pages that can shift between requests.
+  const res = await sheets.spreadsheets.get({
     spreadsheetId: ACTION_LINK_MAP_SHEET_ID,
-    range: "ActionLinkMap!A1:Y10000"
+    ranges: ["'ActionLinkMap'!A:Y"],
+    fields: "spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount))," +
+      "data(startRow,startColumn,rowData(values(formattedValue,effectiveValue(errorValue)))))"
   });
 
-  const rawRows = res.data.values || [];
-  const rows = rowsToObjects(rawRows);
-
-  const foundIndex = rows.findIndex(row => {
-    return String(row.short_code || "").trim() === String(shortCode || "").trim();
-  });
-
-  if (foundIndex === -1) {
-    return null;
+  const workbook = res?.data;
+  const sheet = workbook?.sheets?.[0];
+  const block = sheet?.data?.[0];
+  const rows = block?.rowData;
+  const { rowCount, columnCount } = sheet?.properties?.gridProperties || {};
+  if (workbook?.spreadsheetId !== ACTION_LINK_MAP_SHEET_ID ||
+      !Array.isArray(workbook.sheets) || workbook.sheets.length !== 1 ||
+      sheet?.properties?.title !== "ActionLinkMap" || sheet.properties.sheetType !== "GRID" ||
+      !Number.isSafeInteger(rowCount) || rowCount < 1 ||
+      !Number.isSafeInteger(columnCount) || columnCount < 25 ||
+      !Array.isArray(sheet.data) || sheet.data.length !== 1 ||
+      (block?.startRow !== undefined && block.startRow !== 0) ||
+      (block?.startColumn !== undefined && block.startColumn !== 0) ||
+      !Array.isArray(rows) || rows.length < 1 || rows.length > rowCount) {
+    throw actionLinkMapReadError();
   }
 
-  return {
-    ...rows[foundIndex],
-    _sheet_row_number: foundIndex + 2,
-    _headers: rawRows[0] || []
-  };
+  const headers = actionLinkMapGridRow(rows[0]);
+  const requiredHeaders = [
+    "short_code", "gateway_context", "selected_action", "lead_id", "client_id",
+    "lead_data_spreadsheet_id", "expires_ts_utc", "is_active", "used_ts_utc", "notes"
+  ];
+  const namedHeaders = headers.filter(Boolean);
+  if (headers[0] !== "short_code" || headers[11] !== "used_ts_utc" || headers[12] !== "notes" ||
+      new Set(namedHeaders.map(name => name.trim().toUpperCase())).size !== namedHeaders.length ||
+      !requiredHeaders.every(name => headers.includes(name))) {
+    throw actionLinkMapReadError();
+  }
+
+  // Trim + uppercase is for ambiguity detection only. It does not grant
+  // case-insensitive access or change the code sent downstream.
+  const comparisonCode = exactCode.toUpperCase();
+  let matches = 0;
+  let exactMatch = null;
+  for (let index = 1; index < rows.length; index++) {
+    const values = actionLinkMapGridRow(rows[index]);
+    const code = (values[0] || "").trim();
+    if (values.some((value, col) => value.trim() && (!code || !headers[col]))) {
+      throw actionLinkMapReadError();
+    }
+    if (code.toUpperCase() !== comparisonCode) continue;
+    matches++;
+    if (code === exactCode) {
+      exactMatch = {
+        ...Object.fromEntries(headers.flatMap((name, col) => name ? [[name, values[col]]] : [])),
+        _sheet_row_number: index + 1,
+        _headers: headers
+      };
+    }
+  }
+
+  if (matches !== 1 || !exactMatch) return null;
+  if (!String(exactMatch.gateway_context || "").trim() ||
+      !["TRUE", "FALSE"].includes(String(exactMatch.is_active || "").trim().toUpperCase())) {
+    throw actionLinkMapReadError();
+  }
+  return exactMatch;
+}
+
+function actionLinkMapReadError() {
+  return Object.assign(new Error("ActionLinkMap response is incomplete or inconsistent."), {
+    code: "ACTION_LINK_MAP_UNAVAILABLE"
+  });
+}
+
+function actionLinkMapGridRow(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) throw actionLinkMapReadError();
+  const values = row.values === undefined ? [] : row.values;
+  if (!Array.isArray(values) || values.length > 25) throw actionLinkMapReadError();
+  return Array.from(values, cell => {
+    if (!cell || typeof cell !== "object" || Array.isArray(cell) || cell.effectiveValue?.errorValue ||
+        (cell.formattedValue !== undefined && typeof cell.formattedValue !== "string")) {
+      throw actionLinkMapReadError();
+    }
+    return cell.formattedValue || "";
+  });
 }
 
 function columnNumberToLetter(columnNumber) {
@@ -1143,7 +1210,7 @@ if (gatewayContext === "OUTCOME_GATEWAY") {
     };
 
   } catch (err) {
-    if (isSheetsQuotaOrTransientError(err)) {
+    if (err?.code === "ACTION_LINK_MAP_UNAVAILABLE" || isSheetsQuotaOrTransientError(err)) {
       console.error("gateway_error", {
         safe_error_category: "SHEETS_TEMPORARY_UNAVAILABLE",
         event_ts_utc: new Date().toISOString()
