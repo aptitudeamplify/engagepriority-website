@@ -31,7 +31,7 @@ function harness(rows, alter = () => {}) {
     },
     values: {
       async get() { effects.leadReads++; return { data: { values: [
-        ["lead_id", "client_id", "lead_name", "lead_phone"], ["L-TEST", "C-TEST", "Synthetic", ""]
+        ["lead_id", "client_id", "full_name", "phone"], ["L-TEST", "C-TEST", "Synthetic", "+12025550123"]
       ] } }; },
       async batchUpdate() { effects.writes++; },
       async update() { effects.writes++; },
@@ -111,4 +111,30 @@ test("missing, malformed or inconsistent grid reads fail closed before any side 
     assert.equal((await call("AbC123")).statusCode, 503);
     noEffects(effects);
   }
+});
+
+test("unsupported context with a stored action fails closed on GET and POST", async () => {
+  const row = gateway("AbC123", "UNSUPPORTED_GATEWAY");
+  row.values[3] = { formattedValue: "CALL_NOW" };
+  for (const httpMethod of ["GET", "POST"]) {
+    const { call, effects } = harness([gridRow(headers), row]);
+    const response = await call("AbC123", { httpMethod });
+    assert.equal(response.statusCode, 200);
+    assert.match(response.body, /Link expired or invalid/);
+    noEffects(effects);
+  }
+});
+
+test("administrator gateway renders on GET and cannot dispatch through direct POST", async () => {
+  const { call, effects } = harness([gridRow(headers), gateway("AbC123", "ADMIN_ESCALATION_GATEWAY")]);
+  const rejected = await call("AbC123");
+  assert.equal(rejected.statusCode, 200);
+  assert.match(rejected.body, /Link expired or invalid/);
+  noEffects(effects);
+
+  const rendered = await call("AbC123", { httpMethod: "GET" });
+  assert.equal(rendered.statusCode, 200);
+  assert.match(rendered.body, /Administrator Review/);
+  assert.doesNotMatch(rendered.body, /<form/);
+  assert.deepEqual(effects, { claims: 0, writes: 0, handoffs: [], leadReads: 1 });
 });

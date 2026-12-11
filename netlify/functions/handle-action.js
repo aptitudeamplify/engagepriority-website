@@ -590,6 +590,18 @@ exports.handler = async function (event) {
         actionRow.gateway_context || ""
     ).trim().toUpperCase();
 
+    const dispatchSupported = gatewayContext === "INITIAL_RESPONSE_GATEWAY" ||
+      gatewayContext === "OUTCOME_GATEWAY";
+    const adminRenderOnly = gatewayContext === "ADMIN_ESCALATION_GATEWAY";
+    if ((!dispatchSupported && !adminRenderOnly) ||
+        (adminRenderOnly && event.httpMethod === "POST")) {
+      return {
+        statusCode: 200,
+        headers: noCacheHeaders,
+        body: errorPage("Link expired or invalid")
+      };
+    }
+
     console.log("gateway_lookup_result", {
       short_code: shortCode,
       found: true,
@@ -604,6 +616,8 @@ exports.handler = async function (event) {
       event_ts_utc: new Date().toISOString()
     });
 
+    // The legacy fallback is no longer reachable for unrecognized contexts.
+    // Keep its existing mechanics outside this bounded eligibility correction.
     if (
         gatewayContext !== "INITIAL_RESPONSE_GATEWAY" &&
         gatewayContext !== "OUTCOME_GATEWAY" &&
