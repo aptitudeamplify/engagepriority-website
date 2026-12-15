@@ -2,6 +2,7 @@ const { google } = require("googleapis");
 const twilio = require("twilio");
 const { randomBytes, randomUUID } = require("crypto");
 const {
+  LIFECYCLE_IDENTITY_FIELDS,
   createAssignmentIdentity,
   createGatewayIdentity,
   identityValues
@@ -13,7 +14,7 @@ const {
   routingStateFingerprint
 } = require("./_shared/routing-coordination-contract");
 const { createRoutingCoordinationClient, loadRoutingCoordinationConfig } = require("./_shared/routing-coordination-client");
-const { LEAD_LOG_RANGE, releaseIdentityProjection } = require("./_shared/leadlog-identity-projection");
+const { LEAD_LOG_RANGE, classifyLeadLogLayout, releaseIdentityProjection } = require("./_shared/leadlog-identity-projection");
 const { createRoutingCoordinationObligationStore } = require("./_shared/routing-coordination-obligation-store");
 const {
   coordinateRoutingCommit,
@@ -382,6 +383,10 @@ exports.handler = async (event, context) => {
   }
 
   const leadLogHeaders = leadLogRows[0];
+  const leadLogLayout = classifyLeadLogLayout(leadLogHeaders);
+  if (leadLogLayout.kind === "INVALID") {
+    return { statusCode: 500, body: JSON.stringify({ error: "Unsupported LeadLog identity layout", release_id }) };
+  }
 
   const leadLogLeadIdIndex =
     leadLogHeaders.indexOf("lead_id");
@@ -394,20 +399,6 @@ exports.handler = async (event, context) => {
 
   const traceIdIndex =
     leadLogHeaders.indexOf("trace_id");
-
-  if (
-    leadLogLeadIdIndex === -1 ||
-    leadLogClientIdIndex === -1 ||
-    leadStatusIndex === -1 ||
-    traceIdIndex === -1
-  ) {
-    return {
-      statusCode: 500,
-      body: JSON.stringify({
-        error: "LeadLog_Active missing required release columns"
-      })
-    };
-  }
 
   let leadLogRow = null;
   let leadLogRowNumber = null;
@@ -440,16 +431,16 @@ exports.handler = async (event, context) => {
   let traceId =
     String(leadLogRow[traceIdIndex] || "").trim();
 
-  const lifecycleIdIndex = leadLogHeaders.indexOf("lifecycle_id");
-  const policySnapshotIdIndex = leadLogHeaders.indexOf("policy_snapshot_id");
-  const heldLifecycleIdentity = lifecycleIdIndex !== -1 && policySnapshotIdIndex !== -1
-    ? {
-        lifecycle_id: String(leadLogRow[lifecycleIdIndex] || "").trim(),
-        policy_snapshot_id: String(leadLogRow[policySnapshotIdIndex] || "").trim()
-      }
-    : null;
+  const heldIdentity = resolveHeldIdentity(leadLogHeaders, leadLogRow, releaseHeaders, matchedRow);
+  if (!heldIdentity.valid) {
+    return { statusCode: 409, body: JSON.stringify({ error: "Inconsistent held LeadLog identity", release_id }) };
+  }
+  const heldLifecycleIdentity = heldIdentity.lifecycle;
 
   if (existingCoordinationEvidence) {
+    if (Boolean(existingCoordinationEvidence.record.continuation.lifecycle_identity) !== Boolean(heldLifecycleIdentity)) {
+      return { statusCode: 409, body: JSON.stringify({ error: "Inconsistent held LeadLog identity", release_id }) };
+    }
     assertReleaseContinuationBinding({
       continuation: existingCoordinationEvidence.record.continuation,
       clientId,
@@ -511,6 +502,9 @@ exports.handler = async (event, context) => {
     });
     const recoveryRows = recoveryLeadLog.data.values || [];
     const recoveryHeaders = recoveryRows[0] || [];
+    if (JSON.stringify(recoveryHeaders) !== JSON.stringify(leadLogHeaders)) {
+      throw new Error("Claimed release recovery no longer matches the LeadLog header layout.");
+    }
     const recoveryLeadIdIndex = recoveryHeaders.indexOf("lead_id");
     const recoveryClientIdIndex = recoveryHeaders.indexOf("client_id");
     const recoveryMatches = recoveryRows.slice(1).map((row, index) => ({ row, rowNumber: index + 2 })).filter(({ row }) =>
@@ -520,6 +514,10 @@ exports.handler = async (event, context) => {
     if (recoveryMatches.length !== 1 ||
         String(recoveryMatches[0].row[recoveryHeaders.indexOf("lead_status")] || "").trim().toUpperCase() !== "PENDING_RELEASE") {
       throw new Error("Claimed release recovery no longer matches the authoritative held lead.");
+    }
+    const recovered = resolveHeldIdentity(recoveryHeaders, recoveryMatches[0].row, releaseHeaders, matchedRow);
+    if (!recovered.valid || JSON.stringify(recovered.lifecycle) !== JSON.stringify(heldLifecycleIdentity)) {
+      throw new Error("Claimed release recovery no longer matches the held LeadLog identity.");
     }
     leadLogRow = recoveryMatches[0].row;
     leadLogRowNumber = recoveryMatches[0].rowNumber;
@@ -766,13 +764,15 @@ exports.handler = async (event, context) => {
       step: "LEAD_LOG",
       inspect: async () => {
         const values = (await sheets.spreadsheets.values.get({ spreadsheetId: leadDataSpreadsheetId, range: LEAD_LOG_RANGE })).data.values || [];
+        if (JSON.stringify(values[0] || []) !== JSON.stringify(leadLogHeaders)) return { state: "CONFLICT" };
         const rows = rowsToObjects(values).filter(value => value.lead_id === leadId && value.client_id === clientId);
         if (rows.length !== 1) return { state: "CONFLICT" };
         const value = rows[0];
+        const identityProjection = releaseIdentityProjection(leadLogHeaders, assignmentIdentity);
         const exact = String(value.lead_status || "").toUpperCase() === "NEW" &&
           value.assigned_agent_id === assignmentResult.assigned_agent_id &&
-          (!assignmentIdentity || Object.entries(assignmentIdentity).every(([field, expected]) =>
-            String(value[field] ?? "") === String(expected)));
+          LIFECYCLE_IDENTITY_FIELDS.every(field =>
+            String(value[field] ?? "") === String(identityProjection[field] ?? ""));
         if (exact) return { state: "EXACT", evidence: { lead_id: leadId } };
         return String(value.lead_status || "").toUpperCase() === "PENDING_RELEASE"
           ? { state: "NEEDS_APPLY" }
@@ -1090,6 +1090,23 @@ function classifyReleaseLeadAdmission({ coordinationPhase, leadStatus }) {
 function rowValue(headers, row, field) {
   const index = headers.indexOf(field);
   return index === -1 ? "" : String(row[index] || "").trim();
+}
+
+function resolveHeldIdentity(leadHeaders, leadRow, queueHeaders, queueRow) {
+  const lifecycle_id = rowValue(leadHeaders, leadRow, "lifecycle_id");
+  const policy_snapshot_id = rowValue(leadHeaders, leadRow, "policy_snapshot_id");
+  if (!lifecycle_id && !policy_snapshot_id) {
+    const blank = LIFECYCLE_IDENTITY_FIELDS.every(field => !rowValue(leadHeaders, leadRow, field)) &&
+      ["lifecycle_id", "policy_snapshot_id"].every(field => !rowValue(queueHeaders, queueRow, field));
+    return { valid: blank, lifecycle: null };
+  }
+  const lifecycle = { lifecycle_id, policy_snapshot_id };
+  const valid = Boolean(lifecycle_id && policy_snapshot_id) &&
+    Object.entries(lifecycle).every(([field, expected]) => {
+      const queued = rowValue(queueHeaders, queueRow, field);
+      return !queued || queued === expected;
+    });
+  return { valid, lifecycle };
 }
 
 function assertReleaseContinuationBinding({

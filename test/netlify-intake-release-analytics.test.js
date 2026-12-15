@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { projectNetlifyFacts, buildNetlifyProducerBatch } = require("../netlify/functions/_shared/netlify-intake-release-analytics");
 const { sha256Hex } = require("../netlify/functions/_shared/analytics-contract");
-const { projectIntakeLeadRow, releaseIdentityProjection } = require("../netlify/functions/_shared/leadlog-identity-projection");
+const { classifyLeadLogLayout, projectIntakeLeadRow, releaseIdentityProjection } = require("../netlify/functions/_shared/leadlog-identity-projection");
 const headers = require("./fixtures/leadlog-active-headers.json");
 
 const scope = { environment: "UAT", client_id: "CLIENT-1", coverage_epoch_id: "EPOCH-1", source_id: "NETLIFY_INTAKE" };
@@ -33,10 +33,15 @@ test("named identity writes leave physical columns 63–74 blank and keep legacy
     ["L-1", "as-1", 1, "oe-1", "AGENT-1", "ps-1"]);
   assert.deepEqual(projectIntakeLeadRow(prefix, headers, subject).slice(74), ["L-1", "", "", "", "", "ps-1"]);
   assert.deepEqual(projectIntakeLeadRow(prefix, headers.slice(0, 74), identity), prefix);
-  assert.deepEqual(projectIntakeLeadRow(prefix, headers.slice(0, 79), identity), prefix);
+  assert.throws(() => projectIntakeLeadRow(prefix, headers.slice(0, 74), identity, { requireIdentity: true }), /Unsupported/);
+  assert.throws(() => projectIntakeLeadRow(prefix, headers.slice(0, 79), identity), /Unsupported/);
   assert.deepEqual(releaseIdentityProjection(headers, identity), identity);
   assert.deepEqual(releaseIdentityProjection(headers.slice(0, 74), null), {});
-  assert.throws(() => projectIntakeLeadRow(prefix, [...headers, "lifecycle_id"], subject), /Ambiguous/);
+  assert.throws(() => releaseIdentityProjection(headers.slice(0, 74), identity), /Unsupported/);
+  assert.throws(() => releaseIdentityProjection(headers.filter(name => name !== "assignment_sequence"), null), /Unsupported/);
+  assert.throws(() => projectIntakeLeadRow(prefix, [...headers, "lifecycle_id"], subject), /Unsupported/);
+  assert.equal(classifyLeadLogLayout([...headers.slice(0, 74), " Lifecycle_ID "]).kind, "INVALID");
+  assert.equal(classifyLeadLogLayout(headers.filter(name => name !== "trace_id")).kind, "INVALID");
 });
 
 test("held intake opens the lifecycle; immediate intake adds initial assignment and gateway; release does not reopen", () => {

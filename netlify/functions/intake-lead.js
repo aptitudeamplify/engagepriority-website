@@ -1,7 +1,7 @@
 const { google } = require("googleapis");
 const twilio = require("twilio");
 const { randomUUID } = require("crypto");
-const { LEAD_LOG_RANGE, LEAD_LOG_HEADER_RANGE, projectIntakeLeadRow } = require("./_shared/leadlog-identity-projection");
+const { LEAD_LOG_RANGE, LEAD_LOG_HEADER_RANGE, classifyLeadLogLayout, projectIntakeLeadRow } = require("./_shared/leadlog-identity-projection");
 const {
   buildIntakeAuditRecord,
   deriveIntakeLifecycleEventId,
@@ -458,6 +458,17 @@ await appendSystemEvent({
   };
 }
 
+const leadDataSpreadsheetId = client.lead_data_spreadsheet_id;
+if (!leadDataSpreadsheetId) {
+  throw new Error(`Missing lead_data_spreadsheet_id for client_id: ${client.client_id}`);
+}
+const [leadLogHeaders = []] = await readSheetRows(sheets, leadDataSpreadsheetId, LEAD_LOG_HEADER_RANGE);
+const leadLogLayout = classifyLeadLogLayout(leadLogHeaders, { intakePrefixLength: 62 });
+const requireLeadLogIdentity = routingStateMode === "GAS_COORDINATED";
+if (leadLogLayout.kind === "INVALID" || (requireLeadLogIdentity && leadLogLayout.kind !== "COMPLETE")) {
+  return { statusCode: 500, body: JSON.stringify({ error: "Unsupported LeadLog identity layout", trace_id }) };
+}
+
 if (
   !serviceWindowStatus.is_open &&
   serviceWindowStatus.release_mode === "AT_OPEN" &&
@@ -465,9 +476,6 @@ if (
 ) {
   const nowUtc =
     new Date().toISOString();
-
-  const leadDataSpreadsheetId =
-    client.lead_data_spreadsheet_id;
 
   const row = [
     leadId,                                // lead_id
@@ -534,14 +542,13 @@ if (
     nowUtc                                 // scenario_ended_ts_utc
   ];
 
-  const [holdHeaders] = await readSheetRows(sheets, leadDataSpreadsheetId, LEAD_LOG_HEADER_RANGE);
   const leadLogAppendResult =
     await sheets.spreadsheets.values.append({
       spreadsheetId: leadDataSpreadsheetId,
       range: "LeadLog_Active!A1",
       valueInputOption: "RAW",
       requestBody: {
-        values: [projectIntakeLeadRow(row, holdHeaders || [], lifecycleIdentity)]
+        values: [projectIntakeLeadRow(row, leadLogHeaders, lifecycleIdentity, { requireIdentity: requireLeadLogIdentity })]
       }
     });
 
@@ -573,7 +580,7 @@ if (
     release_reason: "OFF_HOURS_CLIENT_CLOSED",
     created_ts_utc: nowUtc,
     notes: `Held at intake. Local service window status: ${serviceWindowStatus.local_day} ${serviceWindowStatus.local_time} ${serviceWindowStatus.timezone}.`,
-    lifecycle_identity: lifecycleIdentity
+    lifecycle_identity: leadLogLayout.kind === "COMPLETE" ? lifecycleIdentity : null
   });
 
   await appendLeadLifecycleEvent({
@@ -817,11 +824,6 @@ const intakeSmsSettled = ["COMPLETED", "AMBIGUOUS", "MANUAL_RECONCILIATION"].inc
 if (!assignedAgent && !intakeSmsSettled) throw new Error(`Assigned agent not found after routing: ${assignmentResult.assigned_agent_id}`);
 
 const nowUtc = routingContinuationContext?.continuation?.plan?.created_ts_utc || new Date().toISOString();
-const leadDataSpreadsheetId = client.lead_data_spreadsheet_id;
-
-if (!leadDataSpreadsheetId) {
-  throw new Error(`Missing lead_data_spreadsheet_id for client_id: ${client.client_id}`);
-}
 
 const reminderDelayMinutes = parseInt(client.reminder_1_delay_minutes, 10);
 
@@ -936,6 +938,7 @@ const leadLogObserved = await reconcileIntakeCreate({
   sheets,
   spreadsheetId: leadDataSpreadsheetId,
   range: LEAD_LOG_RANGE,
+  validateHeaders: headers => JSON.stringify(headers) === JSON.stringify(leadLogHeaders),
   match: value => value.lead_id === leadId,
   exact: value => value.client_id === client.client_id &&
     value.assigned_agent_id === assignmentResult.assigned_agent_id &&
@@ -947,15 +950,12 @@ const leadLogObserved = await reconcileIntakeCreate({
     value.agent_id_snapshot === assignmentIdentity.agent_id_snapshot &&
     value.policy_snapshot_id === assignmentIdentity.policy_snapshot_id,
   evidence: value => ({ lead_id: value.lead_id, row_number: value._row_number }),
-  create: async () => {
-    const [headers] = await readSheetRows(sheets, leadDataSpreadsheetId, LEAD_LOG_HEADER_RANGE);
-    return sheets.spreadsheets.values.append({
-      spreadsheetId: leadDataSpreadsheetId,
-      range: "LeadLog_Active!A1",
-      valueInputOption: "RAW",
-      requestBody: { values: [projectIntakeLeadRow(row, headers || [], assignmentIdentity)] }
-    });
-  }
+  create: () => sheets.spreadsheets.values.append({
+    spreadsheetId: leadDataSpreadsheetId,
+    range: "LeadLog_Active!A1",
+    valueInputOption: "RAW",
+    requestBody: { values: [projectIntakeLeadRow(row, leadLogHeaders, assignmentIdentity, { requireIdentity: requireLeadLogIdentity })] }
+  })
 });
 const leadLogRowNumber = leadLogObserved?.evidence?.row_number || "";
 
@@ -2302,7 +2302,7 @@ function createIntakeObligationValidator(context) {
   });
 }
 
-async function reconcileIntakeCreate({ context, step, sheets, spreadsheetId, range, match, exact, evidence, create }) {
+async function reconcileIntakeCreate({ context, step, sheets, spreadsheetId, range, validateHeaders, match, exact, evidence, create }) {
   if (!context) {
     const result = await create();
     const updatedRange = result?.data?.updates?.updatedRange || "";
@@ -2311,6 +2311,7 @@ async function reconcileIntakeCreate({ context, step, sheets, spreadsheetId, ran
   }
   const inspect = async () => {
     const rows = await readSheetRows(sheets, spreadsheetId, range);
+    if (validateHeaders && !validateHeaders(rows[0] || [])) return { state: "CONFLICT" };
     const objects = rowsToObjects(rows);
     return inspectUniqueRows(objects, {
       match,
