@@ -105,7 +105,7 @@ function createObligationStore() {
   };
 }
 
-function createFreshSheets() {
+function createFreshSheets(leadLogHeaders = require("./fixtures/leadlog-active-headers.json")) {
   const calls = { append: [], update: [] };
   const lifecycleHeaders = [
     "event_id",
@@ -155,6 +155,9 @@ function createFreshSheets() {
           return { data: { valueRanges: registryFixtures() } };
         },
         async get({ spreadsheetId, range }) {
+          if (range === "LeadLog_Active!A1:CB1") {
+            return { data: { values: [leadLogHeaders] } };
+          }
           if (range.startsWith("Idempotency!")) {
             return { data: { values: [["idempotency_key", "client_id", "source_token", "first_seen_timestamp", "last_seen_timestamp", "lead_id", "status", "notes"]] } };
           }
@@ -515,6 +518,49 @@ test("U01-001 handler commits one direct lifecycle and audit projection without 
   assert.equal(auditRow[11], 1);
   assert.equal(auditRow[15], "NOT_ATTEMPTED");
   assert.equal(auditRow[17], "SMS_DISABLED");
+});
+
+test("legacy routing accepts a positively identified no-tail LeadLog without changing intake operations", async () => {
+  const runtime = createFreshSheets(require("./fixtures/leadlog-active-headers.json").slice(0, 74));
+  intake._test.setRuntime({ sheets: runtime.sheets, obligationStore: createObligationStore() });
+  try {
+    const response = await intake.handler(leadPayload(), {});
+    assert.equal(response.statusCode, 200, response.body);
+    const row = runtime.calls.append.find(call => call.range.startsWith("LeadLog_Active!")).requestBody.values[0];
+    assert.equal(row.length, 62);
+    assert.equal(row[19], "NEW");
+    assert.equal(countRange(runtime.calls, "ActionLinkMap!"), 1);
+    assert.equal(countRange(runtime.calls, "ReminderQueue!"), 1);
+  } finally {
+    intake._test.setRuntime(null);
+  }
+});
+
+test("held intake keeps ReleaseQueue identity consistent with the supported LeadLog layout", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T12:00:00Z") });
+  t.after(() => intake._test.setRuntime(null));
+  const complete = require("./fixtures/leadlog-active-headers.json");
+  for (const headers of [complete, complete.slice(0, 74)]) {
+    const runtime = createFreshSheets(headers);
+    const registry = registryFixtures();
+    registry[0].values[1][5] = "01:00";
+    runtime.sheets.spreadsheets.values.batchGet = async () => ({ data: { valueRanges: registry } });
+    intake._test.setRuntime({ sheets: runtime.sheets, obligationStore: createObligationStore() });
+    const response = await intake.handler(leadPayload(), {});
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(JSON.parse(response.body).status, "INTAKE_HELD_FOR_RELEASE");
+    const written = prefix => runtime.calls.append.find(call => call.range.startsWith(prefix)).requestBody.values[0];
+    const leadRow = written("LeadLog_Active!");
+    const queueRow = written("ReleaseQueue!");
+    if (headers === complete) {
+      assert.deepEqual(queueRow.slice(-2), [leadRow[74], leadRow[79]]);
+      assert.ok(leadRow[74] && leadRow[79]);
+    } else {
+      assert.equal(leadRow.length, 62);
+      assert.deepEqual(queueRow.slice(-2), ["", ""]);
+    }
+    assert.equal(countRange(runtime.calls, "ActionLinkMap!"), 0);
+  }
 });
 
 test("SMS-enabled fresh intake records SENT only after the provider call completes", async t => {

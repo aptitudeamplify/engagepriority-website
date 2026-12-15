@@ -513,7 +513,7 @@ test("coordinated intake rejects a missing source event and never fabricates one
   }
 });
 
-test("coordinated intake handler recovers a post-LeadLog crash without duplicate consequences", async () => {
+test("coordinated intake rejects incompatible layouts before routing and recovers a complete LeadLog write", async () => {
   const previousMode = process.env.EP_ROUTING_STATE_MODE;
   const previousSms = process.env.ENABLE_SMS_SEND;
   const previousGoogle = process.env.GOOGLE_SERVICE_ACCOUNT;
@@ -528,7 +528,7 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
   const routing = [["client_id", "routing_state_version", "routing_pointer", "last_assigned_agent_id", "last_assignment_timestamp", "total_assignments_today", "notes", "updated_ts_utc"], ["C-001", "4", "0", "", "", "7", "keep", ""]];
   const sourceMap = [["source_system", "source_primary_key_type", "source_primary_key_value", "client_id", "status"], ["WEBSITE", "source_detail", "test-form", "C-001", "ACTIVE"]];
   const tables = {
-    LeadLog_Active: [["lead_id", "client_id", "assigned_agent_id", "lead_status", "trace_id", "lifecycle_id", "assignment_id", "owner_epoch_id", "policy_snapshot_id"]],
+    LeadLog_Active: [require("./fixtures/leadlog-active-headers.json")],
     LeadIndex: [["lead_id", "leadlog_row", "client_id"]],
     ReminderQueue: [["trace_id", "client_id", "lead_id", "token", "lead_data_spreadsheet_id", "assigned_agent_id", "active_monitoring", "next_action_due_ts_utc", "next_action_type", "last_processed_ts_utc", "notes", "dispatch_claimed_ts_utc", "lifecycle_id", "assignment_id"]],
     ActionLinkMap: [["short_code", "public_url", "gateway_context", "selected_action", "lead_id", "client_id", "lead_data_spreadsheet_id", "assigned_agent_id", "expires_ts_utc", "active", "created_ts_utc", "used_ts_utc", "notes", "deactivated_ts_utc", "deactivation_reason", "trace_id", "lifecycle_id", "assignment_id", "assignment_sequence", "owner_epoch_id", "agent_id_snapshot", "policy_snapshot_id", "gateway_id"]],
@@ -546,8 +546,7 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
       appends.push(args);
       const name = args.range.split("!")[0];
       const raw = args.requestBody.values[0];
-      if (name === "LeadLog_Active") tables[name].push([raw[0], raw[1], raw[15], raw[19], raw[22], raw.at(-6), raw.at(-5), raw.at(-3), raw.at(-1)]);
-      else if (tables[name]) tables[name].push(raw);
+      if (tables[name]) tables[name].push(raw);
       return { data: { updates: { updatedRange: name === "LeadLog_Active" ? "LeadLog_Active!A2:BL2" : `${name}!A2:Z2` } } };
     }
   } } };
@@ -571,6 +570,15 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
       intake_client_reference: "test-form", source_system: "WEBSITE", source_detail: "test-form",
       source_event_id: "evt-001", full_name: "Synthetic", email: "synthetic@example.invalid", phone: "+15555550100"
     }) };
+    const complete = tables.LeadLog_Active[0];
+    for (const incompatible of [complete.slice(0, 74), complete.filter(name => name !== "assignment_sequence")]) {
+      tables.LeadLog_Active[0] = incompatible;
+      const rejected = await intake.handler(event, {});
+      assert.equal(rejected.statusCode, 500, rejected.body);
+      assert.match(rejected.body, /Unsupported LeadLog identity layout/);
+      assert.deepEqual([sent.length, store.map.size, appends.length, updates.length], [0, 0, 0, 0]);
+    }
+    tables.LeadLog_Active[0] = complete;
     const failed = await intake.handler(event, {});
     assert.equal(failed.statusCode, 500, failed.body);
     const response = await intake.handler(event, {});
@@ -580,6 +588,10 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
     assert.equal(sent[0].logical_reference.source_path, "website-lead-form-v1");
     assert.equal(sent[0].proposal.total_assignments_today_after, 8);
     assert.equal(sent[0].proposal.notes_after, "keep");
+    const record = [...store.map.values()][0].record;
+    for (const [field, expected] of Object.entries(record.continuation.assignment_identity)) {
+      assert.equal(tables.LeadLog_Active[1][complete.indexOf(field)], expected, field);
+    }
     assert.equal(updates.some(call => String(call.range).startsWith("RoutingState!")), false);
     for (const table of ["LeadLog_Active", "LeadIndex", "ReminderQueue", "ActionLinkMap", "Idempotency"]) {
       assert.equal(appends.filter(call => call.range.startsWith(`${table}!`)).length, 1, table);
@@ -681,7 +693,7 @@ test("claimed coordinated release with no obligation reconstructs pre-GAS and ne
   const release = require("../netlify/functions/release-lead");
   const releaseRows = [["release_id", "client_id", "lead_id", "status", "released_ts_utc", "dispatch_claimed_ts_utc", "release_attempts", "notes"], ["REL-1", "C-001", "L-1", "PROCESSING", "", "2026-10-07T11:59:00.000Z", "1", "claimed"]];
   const clientRows = [["client_id", "lead_data_spreadsheet_id", "routing_strategy", "reminder_1_delay_minutes"], ["C-001", "LEADS", "WEIGHTED_INTERLEAVED", "15"]];
-  const leadRows = [["lead_id", "client_id", "lead_status", "trace_id", "lifecycle_id", "policy_snapshot_id"], ["L-1", "C-001", "PENDING_RELEASE", "TRACE-1", "L-1", "ps-1"]];
+  const leadRows = [["lead_id", "client_id", "lead_status", "trace_id", "lifecycle_id", "policy_snapshot_id", "assigned_agent_id", "assigned_timestamp", "assignment_ts_utc", "assignment_attempt_count", "last_updated_timestamp", "assignment_id", "assignment_sequence", "owner_epoch_id", "agent_id_snapshot"], ["L-1", "C-001", "PENDING_RELEASE", "TRACE-1", "L-1", "ps-1"]];
   const agentRows = [["agent_id", "client_id", "agent_status", "assignment_weight", "priority_slot", "agent_phone"], ["A-1", "C-001", "ACTIVE", "1", "1", "+15555550100"]];
   const routingRows = [["client_id", "routing_state_version", "routing_pointer", "last_assigned_agent_id", "last_assignment_timestamp", "total_assignments_today", "notes", "updated_ts_utc"], ["C-001", "4", "0", "", "", "7", "keep", ""]];
   const updates = [];
@@ -719,7 +731,7 @@ test("claimed coordinated release with no obligation reconstructs pre-GAS and ne
   }
 });
 
-test("coordinated release handler recovers a post-gateway crash without duplicate consequences", async () => {
+test("release rejects partial layouts before claim and reconciles complete and positively legacy layouts", async () => {
   const previousMode = process.env.EP_ROUTING_STATE_MODE;
   const previousSecret = process.env.EP_RELEASE_SHARED_SECRET;
   const previousGoogle = process.env.GOOGLE_SERVICE_ACCOUNT;
@@ -756,7 +768,9 @@ test("coordinated release handler recovers a post-gateway crash without duplicat
       updates.push(args);
       const name = args.range.split("!")[0];
       const whole = args.range.match(/!A2:[A-Z]+2$/);
-      if (whole) tables[name][1] = [...args.requestBody.values[0]];
+      if (whole) args.requestBody.values[0].forEach((value, index) => {
+        if (value !== null) tables[name][1][index] = value;
+      });
       else {
         const cell = args.range.match(/!([A-Z]+)2$/);
         if (!cell) throw new Error(`Unexpected coordinated release update: ${args.range}`);
@@ -772,12 +786,14 @@ test("coordinated release handler recovers a post-gateway crash without duplicat
     }
   } } };
   const store = memoryStore();
+  const sent = [];
+  const original = structuredClone(tables);
   let crashed = false;
   release._test.setRuntime({
     sheets,
     routingCoordinationConfig: { ...config, environment: "TEST" },
     routingCoordinationObligationStore: store,
-    routingCoordinationClient: verifiedClient(async request => signedResponse(request)),
+    routingCoordinationClient: verifiedClient(async request => { sent.push(request); return signedResponse(request); }),
     afterRoutingConsequenceCreate: async step => {
       if (!crashed && step === "ACTION_LINK") {
         crashed = true;
@@ -787,6 +803,15 @@ test("coordinated release handler recovers a post-gateway crash without duplicat
   });
   const event = { httpMethod: "POST", headers: { "x-ep-release-secret": "release-secret" }, body: JSON.stringify({ release_id: "REL-2" }) };
   try {
+    const completeHeaders = original.LeadLog_Active[0];
+    const missingIndex = completeHeaders.indexOf("assignment_sequence");
+    tables.LeadLog_Active = original.LeadLog_Active.map(row => row.filter((_, i) => i !== missingIndex));
+    const rejected = await release.handler(event, {});
+    assert.equal(rejected.statusCode, 500, rejected.body);
+    assert.match(rejected.body, /Unsupported LeadLog identity layout/);
+    assert.deepEqual([sent.length, store.map.size, appends.length, updates.length], [0, 0, 0, 0]);
+    assert.equal(tables.LeadLog_Active[1][completeHeaders.indexOf("lead_status")], "PENDING_RELEASE");
+    tables.LeadLog_Active = structuredClone(original.LeadLog_Active);
     const first = await release.handler(event, {});
     assert.equal(first.statusCode, 500, first.body);
     const second = await release.handler(event, {});
@@ -794,7 +819,41 @@ test("coordinated release handler recovers a post-gateway crash without duplicat
     for (const table of ["ActionLinkMap", "ReminderQueue", "LeadLifecycleLog"]) {
       assert.equal(appends.filter(call => call.range.startsWith(`${table}!`)).length, 1, table);
     }
+    assert.equal(sent.length, 1);
+    const record = [...store.map.values()][0].record;
+    for (const [field, expected] of Object.entries(record.continuation.assignment_identity)) {
+      assert.equal(tables.LeadLog_Active[1][completeHeaders.indexOf(field)], expected, field);
+    }
     assert.equal(updates.some(call => String(call.range).startsWith("RoutingState!")), false);
+
+    const identityFields = Object.keys(record.continuation.assignment_identity);
+    for (const noTail of [true, false]) {
+      Object.assign(tables, structuredClone(original));
+      store.map.clear();
+      updates.length = appends.length = sent.length = 0;
+      if (noTail) {
+        tables.LeadLog_Active = original.LeadLog_Active.map(row =>
+          row.filter((_, i) => !identityFields.includes(completeHeaders[i])));
+      } else {
+        for (const field of identityFields) tables.LeadLog_Active[1][completeHeaders.indexOf(field)] = "";
+      }
+      const ambiguous = await release.handler(event, {});
+      assert.equal(ambiguous.statusCode, 409, ambiguous.body); // Queue still ties the row to a non-legacy lifecycle.
+      assert.deepEqual([sent.length, store.map.size, appends.length, updates.length], [0, 0, 0, 0]);
+      for (const field of ["lifecycle_id", "policy_snapshot_id"]) {
+        tables.ReleaseQueue[1][tables.ReleaseQueue[0].indexOf(field)] = "";
+      }
+      const legacy = await release.handler(event, {});
+      assert.equal(legacy.statusCode, 200, legacy.body);
+      assert.equal(sent.length, 1);
+      assert.equal([...store.map.values()][0].record.continuation.assignment_identity, null);
+      const [header, row] = tables.LeadLog_Active;
+      assert.equal(row[header.indexOf("lead_status")], "NEW");
+      assert.equal(row[header.indexOf("assigned_agent_id")], "A-1");
+      for (const field of identityFields) assert.equal(row[header.indexOf(field)] ?? "", "", field);
+      assert.equal(appends.filter(call => call.range.startsWith("ActionLinkMap!")).length, 1);
+      assert.equal(updates.filter(call => call.range.startsWith("LeadLog_Active!")).length, 1);
+    }
   } finally {
     release._test.setRuntime(null);
     if (previousMode === undefined) delete process.env.EP_ROUTING_STATE_MODE; else process.env.EP_ROUTING_STATE_MODE = previousMode;
