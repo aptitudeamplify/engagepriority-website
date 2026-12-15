@@ -528,7 +528,7 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
   const routing = [["client_id", "routing_state_version", "routing_pointer", "last_assigned_agent_id", "last_assignment_timestamp", "total_assignments_today", "notes", "updated_ts_utc"], ["C-001", "4", "0", "", "", "7", "keep", ""]];
   const sourceMap = [["source_system", "source_primary_key_type", "source_primary_key_value", "client_id", "status"], ["WEBSITE", "source_detail", "test-form", "C-001", "ACTIVE"]];
   const tables = {
-    LeadLog_Active: [["lead_id", "client_id", "assigned_agent_id", "lead_status", "trace_id", "lifecycle_id", "assignment_id", "owner_epoch_id", "policy_snapshot_id"]],
+    LeadLog_Active: [require("./fixtures/leadlog-active-headers.json")],
     LeadIndex: [["lead_id", "leadlog_row", "client_id"]],
     ReminderQueue: [["trace_id", "client_id", "lead_id", "token", "lead_data_spreadsheet_id", "assigned_agent_id", "active_monitoring", "next_action_due_ts_utc", "next_action_type", "last_processed_ts_utc", "notes", "dispatch_claimed_ts_utc", "lifecycle_id", "assignment_id"]],
     ActionLinkMap: [["short_code", "public_url", "gateway_context", "selected_action", "lead_id", "client_id", "lead_data_spreadsheet_id", "assigned_agent_id", "expires_ts_utc", "active", "created_ts_utc", "used_ts_utc", "notes", "deactivated_ts_utc", "deactivation_reason", "trace_id", "lifecycle_id", "assignment_id", "assignment_sequence", "owner_epoch_id", "agent_id_snapshot", "policy_snapshot_id", "gateway_id"]],
@@ -546,8 +546,7 @@ test("coordinated intake handler recovers a post-LeadLog crash without duplicate
       appends.push(args);
       const name = args.range.split("!")[0];
       const raw = args.requestBody.values[0];
-      if (name === "LeadLog_Active") tables[name].push([raw[0], raw[1], raw[15], raw[19], raw[22], raw.at(-6), raw.at(-5), raw.at(-3), raw.at(-1)]);
-      else if (tables[name]) tables[name].push(raw);
+      if (tables[name]) tables[name].push(raw);
       return { data: { updates: { updatedRange: name === "LeadLog_Active" ? "LeadLog_Active!A2:BL2" : `${name}!A2:Z2` } } };
     }
   } } };
@@ -756,7 +755,9 @@ test("coordinated release handler recovers a post-gateway crash without duplicat
       updates.push(args);
       const name = args.range.split("!")[0];
       const whole = args.range.match(/!A2:[A-Z]+2$/);
-      if (whole) tables[name][1] = [...args.requestBody.values[0]];
+      if (whole) args.requestBody.values[0].forEach((value, index) => {
+        if (value !== null) tables[name][1][index] = value;
+      });
       else {
         const cell = args.range.match(/!([A-Z]+)2$/);
         if (!cell) throw new Error(`Unexpected coordinated release update: ${args.range}`);

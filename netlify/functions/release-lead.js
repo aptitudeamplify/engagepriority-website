@@ -13,6 +13,7 @@ const {
   routingStateFingerprint
 } = require("./_shared/routing-coordination-contract");
 const { createRoutingCoordinationClient, loadRoutingCoordinationConfig } = require("./_shared/routing-coordination-client");
+const { LEAD_LOG_RANGE, releaseIdentityProjection } = require("./_shared/leadlog-identity-projection");
 const { createRoutingCoordinationObligationStore } = require("./_shared/routing-coordination-obligation-store");
 const {
   coordinateRoutingCommit,
@@ -366,7 +367,7 @@ exports.handler = async (event, context) => {
   const leadLogRes =
     await sheets.spreadsheets.values.get({
       spreadsheetId: leadDataSpreadsheetId,
-      range: "LeadLog_Active!A1:BO10000"
+      range: LEAD_LOG_RANGE
     });
 
   const leadLogRows = leadLogRes.data.values || [];
@@ -506,7 +507,7 @@ exports.handler = async (event, context) => {
   if (resumableCoordinatedClaim && !existingCoordinationEvidence) {
     const recoveryLeadLog = await sheets.spreadsheets.values.get({
       spreadsheetId: leadDataSpreadsheetId,
-      range: "LeadLog_Active!A1:BO10000"
+      range: LEAD_LOG_RANGE
     });
     const recoveryRows = recoveryLeadLog.data.values || [];
     const recoveryHeaders = recoveryRows[0] || [];
@@ -764,13 +765,14 @@ exports.handler = async (event, context) => {
       context: releaseContinuationContext,
       step: "LEAD_LOG",
       inspect: async () => {
-        const values = (await sheets.spreadsheets.values.get({ spreadsheetId: leadDataSpreadsheetId, range: "LeadLog_Active!A1:BO10000" })).data.values || [];
+        const values = (await sheets.spreadsheets.values.get({ spreadsheetId: leadDataSpreadsheetId, range: LEAD_LOG_RANGE })).data.values || [];
         const rows = rowsToObjects(values).filter(value => value.lead_id === leadId && value.client_id === clientId);
         if (rows.length !== 1) return { state: "CONFLICT" };
         const value = rows[0];
         const exact = String(value.lead_status || "").toUpperCase() === "NEW" &&
           value.assigned_agent_id === assignmentResult.assigned_agent_id &&
-          (!assignmentIdentity || value.assignment_id === assignmentIdentity.assignment_id);
+          (!assignmentIdentity || Object.entries(assignmentIdentity).every(([field, expected]) =>
+            String(value[field] ?? "") === String(expected)));
         if (exact) return { state: "EXACT", evidence: { lead_id: leadId } };
         return String(value.lead_status || "").toUpperCase() === "PENDING_RELEASE"
           ? { state: "NEEDS_APPLY" }
@@ -780,7 +782,6 @@ exports.handler = async (event, context) => {
         sheets,
         spreadsheetId: leadDataSpreadsheetId,
         leadLogHeaders,
-        leadLogRow,
         leadLogRowNumber,
         assignedAgentId: assignmentResult.assigned_agent_id,
         assignmentIdentity,
@@ -1492,7 +1493,6 @@ async function updateLeadLogAfterReleaseAssignment({
   sheets,
   spreadsheetId,
   leadLogHeaders,
-  leadLogRow,
   leadLogRowNumber,
   assignedAgentId,
   assignmentIdentity,
@@ -1519,12 +1519,9 @@ async function updateLeadLogAfterReleaseAssignment({
   const routingReasonIndex =
     leadLogHeaders.indexOf("routing_reason");
 
-  const row =
-    [...leadLogRow];
-
-  while (row.length < leadLogHeaders.length) {
-    row.push("");
-  }
+  // Null means skip this cell, not clear it. A wider read must not turn into
+  // a stale overwrite of unrelated operational or administrative fields.
+  const row = Array(leadLogHeaders.length).fill(null);
 
   row[leadStatusIndex] =
     "NEW";
@@ -1549,13 +1546,8 @@ async function updateLeadLogAfterReleaseAssignment({
       "RELEASE_FROM_HOLD";
   }
 
-  if (assignmentIdentity) {
-    for (const [field, value] of Object.entries(assignmentIdentity)) {
-      const index = leadLogHeaders.indexOf(field);
-      if (index !== -1) {
-        row[index] = value;
-      }
-    }
+  for (const [field, value] of Object.entries(releaseIdentityProjection(leadLogHeaders, assignmentIdentity))) {
+    row[leadLogHeaders.indexOf(field)] = value;
   }
 
   const endColumn =

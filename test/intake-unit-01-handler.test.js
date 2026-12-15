@@ -155,6 +155,9 @@ function createFreshSheets() {
           return { data: { valueRanges: registryFixtures() } };
         },
         async get({ spreadsheetId, range }) {
+          if (range === "LeadLog_Active!A1:CB1") {
+            return { data: { values: [require("./fixtures/leadlog-active-headers.json")] } };
+          }
           if (range.startsWith("Idempotency!")) {
             return { data: { values: [["idempotency_key", "client_id", "source_token", "first_seen_timestamp", "last_seen_timestamp", "lead_id", "status", "notes"]] } };
           }
