@@ -11,11 +11,21 @@ const factTypes = {
   AFTER_HOURS_RELEASE: ["ASSIGNMENT_CREATED", "GATEWAY_CREATED"]
 };
 const scopeFields = ["environment", "client_id", "coverage_epoch_id", "source_id"];
+// Match the reviewed GAS PR9 buildManifest identity convention.
+const reservationConvention = "EP_NETLIFY_TRANSITION_RESERVATION_V1";
+const deriveReservationId = (domain, value) =>
+  domain + "_" + sha256Hex([reservationConvention, domain, value]);
 const id = value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value);
 const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const same = (left, right) => canonicalize(left) === canonicalize(right);
 const copy = value => JSON.parse(canonicalize(value));
+
+function canonicalUtcTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
 
 function validSnapshots(refs, kind) {
   const names = kind === "HELD_INTAKE" ? ["policy"] : ["policy", "agent"];
@@ -49,9 +59,13 @@ function validReservation(saved, command, expected) {
   const records = request?.payload?.records;
   const types = factTypes[key.kind];
   const first = saved.first_source_sequence;
+  const identity = { scope, transition_key: key };
+  const reservationId = deriveReservationId("res", identity);
   if (!positive(first) || !positive(saved.last_source_sequence) ||
       saved.last_source_sequence !== first + types.length - 1 || saved.batch_count !== types.length ||
-      !id(saved.reservation_id) || !id(saved.request_id) || !id(saved.batch_id) ||
+      saved.reservation_id !== reservationId ||
+      saved.request_id !== deriveReservationId("req", identity) ||
+      saved.batch_id !== deriveReservationId("batch", identity) ||
       !Array.isArray(records) || records.length !== types.length ||
       !Array.isArray(members) || members.length !== types.length ||
       saved.payload_sha256 !== sha256Hex(request.payload)) return false;
@@ -62,15 +76,15 @@ function validReservation(saved, command, expected) {
         !same(saved.snapshot_refs, expected.snapshot_refs) ||
         saved.epoch_binding_ref !== expected.epoch_binding_ref))) return false;
 
-  const obligationIds = new Set(members.map(member => member?.obligation_id));
-  return obligationIds.size === members.length && records.every((record, index) => {
+  return records.every((record, index) => {
     const member = members[index];
     const sequence = first + index;
     return record.record_type === types[index] && record.actor_type === "SYSTEM" &&
       record.source_correlation_id === key.authoritative_record_id &&
       scopeFields.every(field => record[field] === scope[field]) &&
       record.source_sequence === sequence && same(record, buildEvent({ ...facts[index], source_sequence: sequence })) &&
-      member && id(member.obligation_id) && member.source_sequence === sequence &&
+      member && member.obligation_id === deriveReservationId("obl", [reservationId, index + 1]) &&
+      member.source_sequence === sequence &&
       member.event_key === record.event_key && member.fact_hash === record.fact_hash;
   });
 }
@@ -81,6 +95,7 @@ function verifiedCommit(response, envelope, resolveResponseKey) {
   const committed = response.result === "COMMITTED" || response.result === "DUPLICATE_COMMITTED";
   return committed && response.contract_version === CONTRACT_VERSION &&
     response.schema_version === SCHEMA_VERSION && id(response.receipt_id) &&
+    canonicalUtcTimestamp(response.server_ts_utc) &&
     response.duplicate === (response.result === "DUPLICATE_COMMITTED") &&
     response.retryable === false && response.error_code === null &&
     response.committed_batch_count === request.batch_count &&
