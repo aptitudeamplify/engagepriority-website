@@ -1,0 +1,210 @@
+{
+  "held": {
+    "scope": {
+      "environment": "UAT",
+      "client_id": "synthetic-client",
+      "coverage_epoch_id": "synthetic-epoch",
+      "source_id": "NETLIFY_INTAKE"
+    },
+    "transition_key": {
+      "kind": "HELD_INTAKE",
+      "authoritative_record_id": "accept-held"
+    },
+    "qualified": true,
+    "independently_enumerable": true,
+    "layout": "COMPLETE",
+    "epoch_binding_ref": "synthetic-binding",
+    "snapshot_refs": {
+      "policy": {
+        "event_key": "synthetic-policy-event",
+        "fact_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "evidence": {
+      "kind": "HELD_INTAKE",
+      "acceptance": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "held",
+        "lifecycle_id": "held",
+        "policy_snapshot_id": "synthetic-policy",
+        "intake_mode": "HOLD",
+        "accepted_ts_utc": "2026-12-18T00:00:00.000Z",
+        "lifecycle_opened_ts_utc": "2026-12-18T00:00:01.000Z",
+        "authoritative_acceptance_record_id": "accept-held",
+        "authoritative_lifecycle_record_id": "life-held",
+        "intake_source_reference": "source-held",
+        "release_id": "release-held"
+      }
+    }
+  },
+  "immediate": {
+    "scope": {
+      "environment": "UAT",
+      "client_id": "synthetic-client",
+      "coverage_epoch_id": "synthetic-epoch",
+      "source_id": "NETLIFY_INTAKE"
+    },
+    "transition_key": {
+      "kind": "IMMEDIATE_INTAKE",
+      "authoritative_record_id": "accept-immediate"
+    },
+    "qualified": true,
+    "independently_enumerable": true,
+    "layout": "COMPLETE",
+    "epoch_binding_ref": "synthetic-binding",
+    "snapshot_refs": {
+      "policy": {
+        "event_key": "synthetic-policy-event",
+        "fact_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "agent": {
+        "event_key": "synthetic-agent-immediate",
+        "fact_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    "evidence": {
+      "kind": "IMMEDIATE_INTAKE",
+      "acceptance": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "immediate",
+        "lifecycle_id": "immediate",
+        "policy_snapshot_id": "synthetic-policy",
+        "intake_mode": "IMMEDIATE",
+        "accepted_ts_utc": "2026-12-18T00:00:00.000Z",
+        "lifecycle_opened_ts_utc": "2026-12-18T00:00:01.000Z",
+        "authoritative_acceptance_record_id": "accept-immediate",
+        "authoritative_lifecycle_record_id": "life-immediate",
+        "intake_source_reference": "source-immediate"
+      },
+      "assignment": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "immediate",
+        "lifecycle_id": "immediate",
+        "policy_snapshot_id": "synthetic-policy",
+        "authoritative_acceptance_record_id": "accept-immediate",
+        "assignment_id": "assignment-immediate",
+        "assignment_sequence": 1,
+        "owner_epoch_id": "owner-immediate",
+        "agent_id_snapshot": "synthetic-agent",
+        "assigned_agent_id": "synthetic-agent",
+        "assignment_ts_utc": "2026-12-18T00:00:02.000Z"
+      },
+      "gateway": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "immediate",
+        "lifecycle_id": "immediate",
+        "policy_snapshot_id": "synthetic-policy",
+        "authoritative_acceptance_record_id": "accept-immediate",
+        "assignment_id": "assignment-immediate",
+        "assignment_sequence": 1,
+        "owner_epoch_id": "owner-immediate",
+        "agent_id_snapshot": "synthetic-agent",
+        "assigned_agent_id": "synthetic-agent",
+        "assignment_ts_utc": "2026-12-18T00:00:02.000Z",
+        "gateway_id": "gateway-immediate",
+        "gateway_context": "INITIAL_RESPONSE_GATEWAY",
+        "created_ts_utc": "2026-12-18T00:00:03.000Z",
+        "expires_ts_utc": null,
+        "gateway_correlation_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "release": {
+    "scope": {
+      "environment": "UAT",
+      "client_id": "synthetic-client",
+      "coverage_epoch_id": "synthetic-epoch",
+      "source_id": "NETLIFY_INTAKE"
+    },
+    "transition_key": {
+      "kind": "AFTER_HOURS_RELEASE",
+      "authoritative_record_id": "release-held"
+    },
+    "qualified": true,
+    "independently_enumerable": true,
+    "layout": "COMPLETE",
+    "epoch_binding_ref": "synthetic-binding",
+    "snapshot_refs": {
+      "policy": {
+        "event_key": "synthetic-policy-event",
+        "fact_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "agent": {
+        "event_key": "synthetic-agent-held",
+        "fact_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    "evidence": {
+      "kind": "AFTER_HOURS_RELEASE",
+      "acceptance": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "held",
+        "lifecycle_id": "held",
+        "policy_snapshot_id": "synthetic-policy",
+        "intake_mode": "HOLD",
+        "accepted_ts_utc": "2026-12-18T00:00:00.000Z",
+        "lifecycle_opened_ts_utc": "2026-12-18T00:00:01.000Z",
+        "authoritative_acceptance_record_id": "accept-held",
+        "authoritative_lifecycle_record_id": "life-held",
+        "intake_source_reference": "source-held",
+        "release_id": "release-held"
+      },
+      "assignment": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "held",
+        "lifecycle_id": "held",
+        "policy_snapshot_id": "synthetic-policy",
+        "authoritative_acceptance_record_id": "accept-held",
+        "assignment_id": "assignment-held",
+        "assignment_sequence": 1,
+        "owner_epoch_id": "owner-held",
+        "agent_id_snapshot": "synthetic-agent",
+        "assigned_agent_id": "synthetic-agent",
+        "assignment_ts_utc": "2026-12-18T00:00:02.000Z"
+      },
+      "gateway": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "held",
+        "lifecycle_id": "held",
+        "policy_snapshot_id": "synthetic-policy",
+        "authoritative_acceptance_record_id": "accept-held",
+        "assignment_id": "assignment-held",
+        "assignment_sequence": 1,
+        "owner_epoch_id": "owner-held",
+        "agent_id_snapshot": "synthetic-agent",
+        "assigned_agent_id": "synthetic-agent",
+        "assignment_ts_utc": "2026-12-18T00:00:02.000Z",
+        "gateway_id": "gateway-held",
+        "gateway_context": "INITIAL_RESPONSE_GATEWAY",
+        "created_ts_utc": "2026-12-18T00:00:03.000Z",
+        "expires_ts_utc": null,
+        "gateway_correlation_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "release": {
+        "environment": "UAT",
+        "client_id": "synthetic-client",
+        "lead_id": "held",
+        "lifecycle_id": "held",
+        "policy_snapshot_id": "synthetic-policy",
+        "authoritative_acceptance_record_id": "accept-held",
+        "assignment_id": "assignment-held",
+        "assignment_sequence": 1,
+        "owner_epoch_id": "owner-held",
+        "agent_id_snapshot": "synthetic-agent",
+        "assigned_agent_id": "synthetic-agent",
+        "assignment_ts_utc": "2026-12-18T00:00:02.000Z",
+        "release_id": "release-held",
+        "status": "RELEASED",
+        "release_result": "RELEASED_TO_AGENT",
+        "released_ts_utc": "2026-12-18T00:00:04.000Z"
+      }
+    }
+  }
+}
