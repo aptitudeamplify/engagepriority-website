@@ -70,8 +70,11 @@ function checkSnapshots(refs, kind) {
 
 function phaseKey(key, phase) {
   const { scope, operational_key, transition_key } = key;
+  // Immediate intake has one authoritative acceptance across caller keys and epochs.
+  // The sealed record still binds the winning operational key and epoch on every read.
+  const identity = transition_key.kind === IMMEDIATE ? transition_key.authoritative_record_id : operational_key;
   return "analytics-source/v1/" + domainHash("record-key",
-    [scope.environment, scope.client_id, transition_key.kind, operational_key, phase]);
+    [scope.environment, scope.client_id, transition_key.kind, identity, phase]);
 }
 function reference(record, key) {
   return { key, record_sha256: record.record_sha256 };
